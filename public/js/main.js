@@ -93,9 +93,10 @@ function run() {
   sim = { steps, stages, program, layout: clusterLayout(s.workers, s.cores), dag: dagLayout(program.nodes) };
   renderStepList();
   saveHash();
-  if (matchMedia('(max-width: 900px)').matches) document.querySelector('.narration').scrollIntoView({ behavior: 'smooth' });
+  if (matchMedia('(max-width: 900px)').matches) document.querySelector('.stage-card').scrollIntoView({ behavior: 'smooth' });
   playing = true;
   $('play').textContent = '⏸ Pause';
+  $('live').classList.add('on');
   show(0, true);
 }
 $('run').addEventListener('click', run);
@@ -125,9 +126,15 @@ async function show(i, animate) {
   idx = i;
   const step = sim.steps[i];
   $('phase').textContent = step.phase;
-  $('counter').textContent = `Step ${i + 1} of ${sim.steps.length}`;
-  $('stepTitle').textContent = step.title;
-  $('stepText').innerHTML = step.text;
+  $('counter').textContent = `${i + 1} / ${sim.steps.length}`;
+  // Re-create the commentary nodes so their slide-in animation replays.
+  const title = $('stepTitle'), body = $('stepText');
+  const t2 = title.cloneNode(false), b2 = body.cloneNode(false);
+  t2.textContent = step.title;
+  b2.innerHTML = step.text;
+  title.replaceWith(t2);
+  body.replaceWith(b2);
+  renderFeed(i);
   $('prev').disabled = i === 0;
   $('next').disabled = i === sim.steps.length - 1;
   [...$('steps').children].forEach((li, k) => { li.classList.toggle('current', k === i); li.classList.toggle('past', k < i); });
@@ -140,24 +147,39 @@ async function show(i, animate) {
 
   // Show the previous state while messages travel, then the new state.
   const speed = +$('speed').value;
+  const dwell = Math.min(14000, 2200 + $('stepText').textContent.length * 28) / speed;
+  const prevState = i > 0 ? sim.steps[i - 1].state : step.state;
   const bar = $('progress');
   bar.style.transition = 'none';
   bar.style.width = '0';
   if (animate && step.packets.length) {
-    renderCluster(clusterSvg, sim.layout, { ...(i > 0 ? sim.steps[i - 1].state : step.state), active: step.state.active });
+    renderCluster(clusterSvg, sim.layout, { ...prevState, active: step.state.active, doing: step.state.doing }, { prev: prevState, speed, stages: sim.stages, nodes: sim.program.nodes });
     const done = await animatePackets(clusterSvg, sim.layout, step.packets, speed, my);
     if (!done || my.cancelled) return;
   }
-  renderCluster(clusterSvg, sim.layout, step.state);
+  renderCluster(clusterSvg, sim.layout, step.state, { prev: animate ? prevState : step.state, taskMs: playing ? dwell : 2500 / speed, speed, stages: sim.stages, nodes: sim.program.nodes });
   if (playing && i < sim.steps.length - 1) {
-    const dwell = Math.min(14000, 2200 + $('stepText').textContent.length * 28) / speed;
     requestAnimationFrame(() => { bar.style.transition = `width ${dwell}ms linear`; bar.style.width = '100%'; });
     timer = setTimeout(() => { if (!my.cancelled) show(i + 1, true); }, dwell);
   } else if (playing) setPlaying(false);
 }
 
+function renderFeed(i) {
+  const items = [];
+  for (let k = i - 1; k >= Math.max(0, i - 6); k--) {
+    const li = document.createElement('li');
+    const t = document.createElement('span');
+    t.className = 't';
+    t.textContent = sim.steps[k].phase;
+    li.append(t, document.createTextNode(sim.steps[k].title));
+    items.push(li);
+  }
+  $('feed').replaceChildren(...items);
+}
+
 function setPlaying(p) {
   playing = p;
+  $('live').classList.toggle('on', p);
   $('play').textContent = p ? '⏸ Pause' : '▶ Play';
   if (!sim) return;
   if (p) {
@@ -190,7 +212,7 @@ function saveHash() {
 $('share').addEventListener('click', async () => {
   saveHash();
   try { await navigator.clipboard.writeText(location.href); $('share').textContent = 'Link copied ✓'; } catch { $('share').textContent = 'Copy the URL'; }
-  setTimeout(() => { $('share').textContent = 'Share link'; }, 2000);
+  setTimeout(() => { $('share').textContent = 'Share'; }, 2000);
 });
 
 // ---------- Start ----------
@@ -201,12 +223,12 @@ function init() {
   paintBackdrop();
   const s = settings();
   // Draw the idle cluster so the page shows the picture before anything runs.
-  renderCluster(clusterSvg, clusterLayout(s.workers, s.cores), { active: [], executors: Array(s.workers).fill('none'), slots: [], shuffle: Array(s.workers).fill([]), cache: Array(s.workers).fill([]), output: [], lineage: [], dag: null, driverNote: '', jobsDone: 0 });
+  renderCluster(clusterSvg, clusterLayout(s.workers, s.cores), { active: [], executors: Array(s.workers).fill('none'), slots: [], shuffle: Array(s.workers).fill([]), cache: Array(s.workers).fill([]), output: [], lineage: [], dag: null, driverNote: '', jobsDone: 0, doing: {}, busy: false, resultsIn: 0 });
   renderDag(dagSvg, [], { pos: {}, width: 520, height: 80 }, [], { lineage: [] }, []);
   sliders.forEach((id) => $(id).addEventListener('change', () => {
     if (sim) return;
     const t = settings();
-    renderCluster(clusterSvg, clusterLayout(t.workers, t.cores), { active: [], executors: Array(t.workers).fill('none'), slots: [], shuffle: Array(t.workers).fill([]), cache: Array(t.workers).fill([]), output: [], lineage: [], dag: null, driverNote: '', jobsDone: 0 });
+    renderCluster(clusterSvg, clusterLayout(t.workers, t.cores), { active: [], executors: Array(t.workers).fill('none'), slots: [], shuffle: Array(t.workers).fill([]), cache: Array(t.workers).fill([]), output: [], lineage: [], dag: null, driverNote: '', jobsDone: 0, doing: {}, busy: false, resultsIn: 0 });
   }));
 }
 init();

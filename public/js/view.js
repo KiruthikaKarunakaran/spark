@@ -22,14 +22,14 @@ const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 // ---------- Cluster ----------
 
 export function clusterLayout(W, C) {
-  const H = Math.max(560, W * 150 + 40);
+  const H = Math.max(600, W * 175 + 40);
   const boxes = {};
   boxes.driver = { x: 16, y: 16, w: 300, h: H - 32 };
   const inner = ['code', 'sc', 'dag', 'ts', 'results'];
   const top = 66, gap = 12, ih = (H - 32 - (top - 16) - 16 - gap * (inner.length - 1)) / inner.length;
   inner.forEach((id, i) => { boxes[id] = { x: 32, y: top + i * (ih + gap), w: 268, h: ih }; });
-  boxes.cm = { x: 380, y: 16, w: 240, h: 92 };
-  boxes.storage = { x: 380, y: H - 128, w: 240, h: 112 };
+  boxes.cm = { x: 380, y: 16, w: 240, h: 122 };
+  boxes.storage = { x: 380, y: H - 146, w: 240, h: 130 };
   const wh = (H - 32 - (W - 1) * 14) / W;
   for (let w = 0; w < W; w++) {
     boxes[`worker${w}`] = { x: 684, y: 16 + w * (wh + 14), w: 300, h: wh };
@@ -46,12 +46,50 @@ const INNER_TEXT = {
   results: ['Results', 'answers that come back to the driver'],
 };
 
-export function renderCluster(svg, layout, state) {
+// What a component is doing when the step does not say otherwise.
+function defaultDoing(id, state, W, C) {
+  const ready = state.executors.filter((e) => e === 'ready').length;
+  if (id === 'code') return state.busy ? 'blocked on an action, waiting' : state.lineage.length ? 'running your code' : 'not started';
+  if (id === 'sc') return ready ? `connected to ${ready} executor${ready > 1 ? 's' : ''}` : 'not connected';
+  if (id === 'dag') return state.busy && state.dag ? `tracking job ${state.dag.job}` : 'idle, no job';
+  if (id === 'ts') return state.slots.some((r) => r?.some((t) => t?.status === 'running')) ? 'watching running tasks' : 'idle, no tasks queued';
+  if (id === 'results') return state.driverNote ? `last job: ${state.driverNote}` : 'nothing received yet';
+  if (id === 'cm') return ready ? `${ready * C} of ${W * C} cores in use by this app` : `${W * C} cores free`;
+  if (id === 'storage') return state.output.length ? 'holding input and output files' : 'holding the input files';
+  if (id.startsWith('worker')) {
+    const s = state.executors[+id.slice(6)];
+    return s === 'none' ? 'idle machine' : `hosts executor ${+id.slice(6) + 1}`;
+  }
+  if (id.startsWith('exec')) {
+    const w = +id.slice(4), s = state.executors[w];
+    if (s === 'none') return 'not started';
+    if (s === 'launching') return 'starting JVM…';
+    if (state.slots[w]?.some((t) => t?.status === 'running')) return 'running tasks';
+    return state.cache[w].length || state.shuffle[w].length ? 'idle, keeping data for later jobs' : 'idle, waiting for tasks';
+  }
+  return '';
+}
+
+let cycleTimer = null;
+
+// opts: { prev: previous step state, taskMs: how long running tasks animate, speed }
+export function renderCluster(svg, layout, state, opts = {}) {
   const { H, boxes, W, C } = layout;
+  const prev = opts.prev;
+  clearInterval(cycleTimer);
   svg.setAttribute('viewBox', `0 0 1000 ${H}`);
   svg.replaceChildren();
   const active = new Set(state.active);
+  const doing = state.doing ?? {};
   const comp = (id, cls = '') => el('g', { class: `comp ${cls} ${active.has(id) ? 'active' : ''}`, 'data-id': id }, svg);
+  const status = (g, id, x, y, maxChars, anchor = 'start') => {
+    const now = doing[id];
+    const str = clip(now ?? defaultDoing(id, state, W, C), maxChars);
+    // Right-aligned statuses put the dot after the text, so its width does not matter.
+    el('circle', { cx: anchor === 'end' ? x - 4 : x + 4, cy: y - 4, r: 4, class: now ? 'dot live' : 'dot' }, g);
+    const t = text(g, anchor === 'end' ? x - 13 : x + 13, y, str, now ? 'doing live' : 'doing', { 'text-anchor': anchor });
+    el('title', {}, t).textContent = now ?? defaultDoing(id, state, W, C);
+  };
 
   // Driver
   const d = boxes.driver;
@@ -65,19 +103,34 @@ export function renderCluster(svg, layout, state) {
     el('rect', { x: b.x, y: b.y, width: b.w, height: b.h, rx: 9, class: 'box', style: 'stroke: #93c5fd' }, g);
     text(g, b.x + 12, b.y + 20, INNER_TEXT[id][0], 'lbl');
     text(g, b.x + 12, b.y + 36, INNER_TEXT[id][1], 'small');
-    if (id === 'results' && state.driverNote) text(g, b.x + 12, b.y + 54, `✓ ${state.driverNote}`, 'lbl', { fill: 'var(--cache)' });
-    if (id === 'dag' && state.dag) text(g, b.x + 12, b.y + 54, `job ${state.dag.job}: ${state.dag.stages.length} stage${state.dag.stages.length > 1 ? 's' : ''}`, 'small', { fill: 'var(--ink)' });
-    if (id === 'code' && state.lineage.length) text(g, b.x + 12, b.y + 54, `lineage: ${state.lineage.length} dataset${state.lineage.length > 1 ? 's' : ''}, ${state.jobsDone} job${state.jobsDone === 1 ? '' : 's'} done`, 'small', { fill: 'var(--ink)' });
+    status(g, id, b.x + 8, b.y + b.h - 11, 44);
+    if (id === 'results' && state.resultsIn) {
+      // One bar per partition result received; new ones pop in.
+      const before = prev && prev.busy ? prev.resultsIn : 0;
+      for (let i = 0; i < Math.min(state.resultsIn, 16); i++) {
+        el('rect', { x: b.x + 160 + (i % 8) * 13, y: b.y + 10 + Math.floor(i / 8) * 12, width: 10, height: 9, rx: 2, class: i >= before ? 'pop' : '', style: `fill: var(--exec); animation-delay: ${(i - before) * 60}ms` }, g);
+      }
+    }
+    if (id === 'code' && state.busy) {
+      const hg = el('g', { class: 'hourglass', transform: `translate(${b.x + b.w - 22}, ${b.y + 18})` }, g);
+      el('path', { d: 'M-6,-8 H6 L0,0 L6,8 H-6 L0,0 Z', style: 'fill: #fde68a; stroke: #b45309; stroke-width: 1.5' }, hg);
+    }
   }
 
-  // Cluster manager
+  // Cluster manager with a core meter.
   const c = boxes.cm;
   const gc = comp('cm');
   el('rect', { x: c.x, y: c.y, width: c.w, height: c.h, rx: 12, class: 'box', style: 'stroke: var(--cm)' }, gc);
   text(gc, c.x + 14, c.y + 26, 'Cluster manager', 'title', { fill: 'var(--cm)' });
-  text(gc, c.x + 14, c.y + 46, 'YARN / Kubernetes / Standalone', 'sub');
-  const ready = state.executors.filter((e) => e !== 'none').length;
-  text(gc, c.x + 14, c.y + 70, ready ? `allocated: ${ready} executors × ${C} cores` : `free: ${W} workers × ${C} cores`, 'small', { fill: 'var(--ink)' });
+  text(gc, c.x + 14, c.y + 44, 'YARN / Kubernetes / Standalone', 'sub');
+  const total = W * C, cw = Math.min(16, (c.w - 28 - (total - 1) * 3) / total);
+  for (let w = 0; w < W; w++) for (let k = 0; k < C; k++) {
+    const i = w * C + k, used = state.executors[w] !== 'none';
+    const wasUsed = prev ? prev.executors[w] !== 'none' : used;
+    el('rect', { x: c.x + 14 + i * (cw + 3), y: c.y + 56, width: cw, height: 16, rx: 3, class: used && !wasUsed ? 'pop' : '', style: `fill: ${used ? 'var(--cm)' : '#ede9fe'}; stroke: var(--cm); stroke-width: 1; animation-delay: ${i * 50}ms` }, gc);
+  }
+  text(gc, c.x + 14, c.y + 88, `cluster cores (${total})`, 'small');
+  status(gc, 'cm', c.x + 10, c.y + c.h - 12, 38);
 
   // Storage
   const s = boxes.storage;
@@ -85,56 +138,121 @@ export function renderCluster(svg, layout, state) {
   el('rect', { x: s.x, y: s.y, width: s.w, height: s.h, rx: 12, class: 'box', style: 'stroke: var(--storage)' }, gs);
   text(gs, s.x + 14, s.y + 24, 'Distributed storage', 'title', { fill: 'var(--storage)' });
   text(gs, s.x + 14, s.y + 42, 'HDFS / S3: input and output files', 'sub');
-  for (let i = 0; i < 4; i++) el('rect', { x: s.x + 14 + i * 22, y: s.y + 54, width: 16, height: 20, rx: 2, fill: '#cbd5e1' }, gs);
-  text(gs, s.x + 108, s.y + 69, 'input blocks', 'small');
+  status(gs, 'storage', s.x + 10, s.y + 62, 38);
+  for (let i = 0; i < 4; i++) el('rect', { x: s.x + 14 + i * 22, y: s.y + 74, width: 16, height: 20, rx: 2, class: doing.storage === 'serving input blocks' ? 'blink' : '', style: `fill: #cbd5e1; animation-delay: ${i * 150}ms` }, gs);
+  text(gs, s.x + 108, s.y + 89, 'input blocks', 'small');
   if (state.output.length) {
-    state.output.slice(0, 6).forEach((_, i) => el('rect', { x: s.x + 14 + i * 22, y: s.y + 82, width: 16, height: 20, rx: 2, fill: 'var(--storage)' }, gs));
-    text(gs, s.x + 14 + Math.min(state.output.length, 6) * 22 + 4, s.y + 97, `${state.output.length} output part${state.output.length > 1 ? 's' : ''}`, 'small', { fill: 'var(--ink)' });
+    const before = prev?.output.length ?? 0;
+    state.output.slice(0, 6).forEach((_, i) => el('rect', { x: s.x + 14 + i * 22, y: s.y + 100, width: 16, height: 20, rx: 2, class: i >= before ? 'pop' : '', style: 'fill: var(--storage)' }, gs));
+    text(gs, s.x + 14 + Math.min(state.output.length, 6) * 22 + 4, s.y + 115, `${state.output.length} output part${state.output.length > 1 ? 's' : ''}`, 'small', { fill: 'var(--ink)' });
+  }
+
+  // Current job progress, between the cluster manager and storage.
+  {
+    const x = 380, y = boxes.cm.y + boxes.cm.h + 14, w = 240, h = boxes.storage.y - 14 - y;
+    const gj = el('g', {}, svg);
+    el('rect', { x, y, width: w, height: h, rx: 12, class: 'box', style: 'fill: #fffbeb; stroke: #fcd34d; stroke-dasharray: 5 4' }, gj);
+    if (!state.dag) {
+      text(gj, x + 14, y + 24, state.jobsDone ? `${state.jobsDone} job${state.jobsDone > 1 ? 's' : ''} finished` : 'No job running', 'lbl', { fill: '#92400e' });
+      const lines = state.lineage.length
+        ? ['Transformations only build the plan.', 'An action will start a job here.']
+        : ['Each action you call becomes a job.', 'Its stages and tasks show up here.'];
+      lines.forEach((l, i) => text(gj, x + 14, y + 46 + i * 16, l, 'small'));
+    } else {
+      const sids = state.dag.stages;
+      const done = sids.reduce((a, id) => a + (state.taskStatus[id] ?? []).filter((t) => t === 'done').length, 0);
+      const all = sids.filter((id) => state.stageStatus[id] !== 'skipped').reduce((a, id) => a + (state.taskStatus[id] ?? []).length, 0);
+      text(gj, x + 14, y + 24, `Job ${state.dag.job}`, 'lbl', { fill: '#92400e' });
+      text(gj, x + w - 14, y + 24, `${done} / ${all} tasks done`, 'small', { 'text-anchor': 'end', fill: 'var(--ink)' });
+      const rowH = Math.min(46, (h - 40) / sids.length);
+      sids.forEach((sid, i) => {
+        const ry = y + 36 + i * rowH;
+        const st = state.stageStatus[sid] ?? 'waiting', tasks = state.taskStatus[sid] ?? [];
+        const icon = { done: '✓', running: '▶', waiting: '…', skipped: '↷' }[st];
+        const ops = (opts.stages?.[sid]?.nodes ?? []).map((id) => opts.nodes?.[id]?.op).filter(Boolean).join(' → ');
+        text(gj, x + 14, ry + 12, `${icon} Stage ${sid}`, 'small', { fill: st === 'skipped' ? '#9ca3af' : stageColor(sid), 'font-weight': 700 });
+        text(gj, x + 82, ry + 12, clip(st === 'skipped' ? 'skipped, output reused' : ops, 26), 'small');
+        if (rowH >= 26) {
+          const bw = w - 28, n = Math.max(tasks.length, 1), cw2 = bw / n;
+          tasks.forEach((t, k) => el('rect', { x: x + 14 + k * cw2, y: ry + 18, width: Math.max(1, cw2 - 2), height: 7, rx: 2, class: `task-sq ${st === 'skipped' ? 'pending' : t}` }, gj));
+        }
+        if (i < sids.length - 1 && rowH >= 40) text(gj, x + w / 2, ry + rowH - 4, '↓', 'small', { 'text-anchor': 'middle' });
+      });
+    }
   }
 
   // Workers and executors
+  const cycling = [];
   for (let w = 0; w < W; w++) {
     const b = boxes[`worker${w}`];
     const gw = comp(`worker${w}`);
     el('rect', { x: b.x, y: b.y, width: b.w, height: b.h, rx: 12, class: 'box region', style: 'stroke: #94a3b8' }, gw);
-    text(gw, b.x + 14, b.y + 22, `Worker machine ${w + 1}`, 'lbl');
-    const status = state.executors[w];
-    text(gw, b.x + b.w - 14, b.y + 22, status === 'none' ? 'idle' : status === 'launching' ? 'starting executor…' : '', 'small', { 'text-anchor': 'end' });
+    // Server icon
+    el('rect', { x: b.x + 12, y: b.y + 10, width: 14, height: 16, rx: 2, style: 'fill: #e2e8f0; stroke: #64748b' }, gw);
+    el('line', { x1: b.x + 15, x2: b.x + 23, y1: b.y + 15, y2: b.y + 15, style: 'stroke: #64748b' }, gw);
+    el('line', { x1: b.x + 15, x2: b.x + 23, y1: b.y + 20, y2: b.y + 20, style: 'stroke: #64748b' }, gw);
+    text(gw, b.x + 32, b.y + 22, `Worker ${w + 1}`, 'lbl');
+    status(gw, `worker${w}`, b.x + b.w - 12, b.y + 22, 30, 'end');
 
+    const st = state.executors[w];
     const e = boxes[`exec${w}`];
-    const ge = comp(`exec${w}`, status === 'none' ? 'off' : '');
-    el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: 9, class: 'box', style: `stroke: var(--exec); ${status === 'launching' ? 'stroke-dasharray: 5 4' : ''}` }, ge);
-    text(ge, e.x + 10, e.y + 17, `Executor ${w + 1}`, 'lbl', { fill: 'var(--exec)' });
-    text(ge, e.x + e.w - 10, e.y + 17, `JVM · ${C} core${C > 1 ? 's' : ''} = ${C} task slot${C > 1 ? 's' : ''}`, 'small', { 'text-anchor': 'end' });
+    const launched = prev && prev.executors[w] === 'none' && st !== 'none';
+    const ge = comp(`exec${w}`, `${st === 'none' ? 'off' : ''} ${launched ? 'pop' : ''}`);
+    el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: 9, class: `box ${st === 'launching' ? 'ants' : ''}`, style: 'stroke: var(--exec)' }, ge);
+    const running = state.slots[w]?.some((t) => t?.status === 'running');
+    // Gear icon, spins while tasks run.
+    const gear = el('g', { transform: `translate(${e.x + 16}, ${e.y + 13})` }, ge);
+    const gi = el('g', { class: running ? 'gear spin' : 'gear' }, gear);
+    el('circle', { r: 6, style: 'fill: none; stroke: var(--exec); stroke-width: 4; stroke-dasharray: 2.6 2.1' }, gi);
+    el('circle', { r: 3.2, style: 'fill: white; stroke: var(--exec); stroke-width: 1.5' }, gi);
+    text(ge, e.x + 28, e.y + 17, `Executor ${w + 1}`, 'lbl', { fill: 'var(--exec)' });
+    text(ge, e.x + e.w - 10, e.y + 17, `${C} core${C > 1 ? 's' : ''} = ${C} task slot${C > 1 ? 's' : ''}`, 'small', { 'text-anchor': 'end' });
 
     // Task slots
-    const slotW = Math.min(60, (e.w - 20 - (C - 1) * 6) / C), slotH = Math.min(34, e.h - 68);
+    const slotW = Math.min(64, (e.w - 20 - (C - 1) * 8) / C), slotH = 38;
     for (let k = 0; k < C; k++) {
-      const x = e.x + 10 + k * (slotW + 6), y = e.y + 25;
+      const x = e.x + 10 + k * (slotW + 8), y = e.y + 25;
       const t = state.slots[w]?.[k];
       if (t) {
-        el('rect', { x, y, width: slotW, height: slotH, rx: 5, class: `slot filled ${t.status}`, style: `fill: ${t.status === 'done' ? '#dcfce7' : stageColor(t.stage)}; stroke: ${t.status === 'done' ? 'var(--cache)' : stageColor(t.stage)}` }, ge);
-        text(ge, x + slotW / 2, y + slotH / 2 + 4, t.status === 'done' ? `✓ ${t.stage}.${t.part}` : `task ${t.stage}.${t.part}`, 'small', { 'text-anchor': 'middle', fill: t.status === 'done' ? '#166534' : 'white', 'font-weight': 700, 'font-size': slotW < 50 ? 9 : 11 });
+        const done = t.status === 'done';
+        el('rect', { x, y, width: slotW, height: slotH, rx: 5, class: `slot filled ${done ? 'done' : 'pop'}`, style: `fill: ${done ? '#dcfce7' : stageColor(t.stage)}; stroke: ${done ? 'var(--cache)' : stageColor(t.stage)}` }, ge);
+        const fs = slotW < 50 ? 9 : 11;
+        text(ge, x + slotW / 2, y + 14, done ? `✓ ${t.stage}.${t.part}` : `task ${t.stage}.${t.part}`, 'small', { 'text-anchor': 'middle', fill: done ? '#166534' : 'white', 'font-weight': 700, 'font-size': fs });
+        if (!done) {
+          const op = text(ge, x + slotW / 2, y + 26, clip(t.ops[0], 9), 'small', { 'text-anchor': 'middle', fill: 'white', 'font-size': 9 });
+          cycling.push({ el: op, ops: t.ops, i: 0 });
+          el('rect', { x: x + 4, y: y + slotH - 7, width: slotW - 8, height: 3, rx: 1.5, style: 'fill: rgba(255,255,255,.35)' }, ge);
+          el('rect', { x: x + 4, y: y + slotH - 7, width: slotW - 8, height: 3, rx: 1.5, class: 'prog', style: `fill: white; animation-duration: ${opts.taskMs ?? 3000}ms` }, ge);
+        } else {
+          text(ge, x + slotW / 2, y + 28, 'finished', 'small', { 'text-anchor': 'middle', fill: '#166534', 'font-size': 9 });
+        }
       } else {
         el('rect', { x, y, width: slotW, height: slotH, rx: 5, class: 'slot' }, ge);
-        text(ge, x + slotW / 2, y + slotH / 2 + 4, 'free', 'small', { 'text-anchor': 'middle' });
+        text(ge, x + slotW / 2, y + slotH / 2 + 4, 'free core', 'small', { 'text-anchor': 'middle', 'font-size': 10 });
       }
     }
     // Memory and disk rows
     const rowY = e.y + 25 + slotH + 8;
-    const chips = (items, y, color, label) => {
+    const chips = (items, before, y, color, label) => {
       text(ge, e.x + 10, y + 9, label, 'small');
       const max = 8;
       items.slice(0, max).forEach((it, i) => {
-        const r = el('rect', { x: e.x + 102 + i * 18, y, width: 14, height: 11, rx: 2, fill: color }, ge);
+        const r = el('rect', { x: e.x + 102 + i * 18, y, width: 14, height: 11, rx: 2, class: i >= before ? 'pop' : '', style: `fill: ${color}; animation-delay: ${(i - before) * 70}ms` }, ge);
         el('title', {}, r).textContent = it;
       });
       if (items.length > max) text(ge, e.x + 102 + max * 18, y + 9, `+${items.length - max}`, 'small');
     };
-    if (e.h - (rowY - e.y) >= 30) {
-      chips(state.cache[w], rowY, 'var(--cache)', 'memory cache');
-      chips(state.shuffle[w], rowY + 15, 'var(--shuffle)', 'local disk');
-    }
+    chips(state.cache[w], prev?.cache[w]?.length ?? state.cache[w].length, rowY, 'var(--cache)', 'memory cache');
+    chips(state.shuffle[w], prev?.shuffle[w]?.length ?? state.shuffle[w].length, rowY + 15, 'var(--shuffle)', 'local disk');
+    status(ge, `exec${w}`, e.x + 6, e.y + e.h - 9, 40);
+  }
+
+  if (cycling.length) {
+    const every = 650 / (opts.speed ?? 1);
+    cycleTimer = setInterval(() => {
+      if (!cycling[0].el.isConnected) return clearInterval(cycleTimer);
+      for (const c of cycling) { c.i = (c.i + 1) % c.ops.length; c.el.textContent = clip(c.ops[c.i], 9); }
+    }, every);
   }
 }
 

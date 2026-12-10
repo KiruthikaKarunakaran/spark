@@ -55,28 +55,9 @@
     </aside>
 
     <section class="right">
-      <section class="card narration" aria-live="polite">
-        <div class="narr-head">
-          <span class="phase" id="phase">Ready</span>
-          <span class="counter" id="counter"></span>
-        </div>
-        <h2 id="stepTitle">Press “Run it on the cluster” to start</h2>
-        <div id="stepText" class="step-text">Pick an example or write your own program on the left, then run it. You will see the driver ask for executors, the DAG scheduler cut your job into stages, and tasks run on every core.</div>
-        <div class="controls">
-          <button id="prev" title="Previous step (←)">⏮ Back</button>
-          <button id="play" class="primary" title="Play or pause (space)">▶ Play</button>
-          <button id="next" title="Next step (→)">Next ⏭</button>
-          <label class="speed">Speed
-            <select id="speed"><option value="0.5">Slow</option><option value="1" selected>Normal</option><option value="2">Fast</option></select>
-          </label>
-          <button id="share" title="Copy a link to this program">Share link</button>
-        </div>
-        <div class="progress"><div id="progress"></div></div>
-      </section>
-
-      <section class="card diagram">
+      <section class="card diagram stage-card">
         <div class="card-head">
-          <h2>The cluster</h2>
+          <h2>The cluster, live <span class="live-badge" id="live">LIVE</span></h2>
           <div class="legend">
             <span><i class="sw driver"></i>Driver</span>
             <span><i class="sw cm"></i>Cluster manager</span>
@@ -84,9 +65,33 @@
             <span><i class="sw task"></i>Task</span>
             <span><i class="sw cache"></i>Cached partition</span>
             <span><i class="sw shuffle"></i>Shuffle file</span>
+            <span><i class="dot-sw"></i>What it is doing now</span>
           </div>
         </div>
         <div class="cluster-wrap"><svg id="cluster" role="img" aria-label="Spark cluster diagram"></svg></div>
+        <div class="player">
+          <button id="prev" title="Previous step (←)">⏮</button>
+          <button id="play" class="primary" title="Play or pause (space)">▶ Play</button>
+          <button id="next" title="Next step (→)">⏭</button>
+          <div class="progress"><div id="progress"></div></div>
+          <span class="counter" id="counter"></span>
+          <label class="speed">Speed
+            <select id="speed"><option value="0.5">Slow</option><option value="1" selected>Normal</option><option value="2">Fast</option></select>
+          </label>
+          <button id="share" title="Copy a link to this program">Share</button>
+        </div>
+      </section>
+
+      <section class="card commentary" aria-live="polite">
+        <div class="narr-head">
+          <h2 class="comm-title"><span class="mic">●</span> Live commentary</h2>
+          <span class="phase" id="phase">Ready</span>
+        </div>
+        <div class="now">
+          <h3 id="stepTitle">Press “Run it on the cluster” to start</h3>
+          <div id="stepText" class="step-text">Pick an example or write your own program on the left, then run it. Watch the picture above: every box shows what it is doing right now, and this commentary explains why.</div>
+        </div>
+        <ol id="feed" class="feed"></ol>
       </section>
 
       <section class="card diagram">

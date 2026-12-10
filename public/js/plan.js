@@ -80,6 +80,9 @@ export function buildSteps(program, cluster) {
     stageStatus: {},
     taskStatus: {},
     driverNote: '',
+    doing: {}, // component id -> what it is doing in this step
+    busy: false, // true while the program waits for a job
+    resultsIn: 0, // partition results the driver received for the current job
     jobsDone: 0,
   };
   const computedShuffle = new Set();
@@ -88,29 +91,35 @@ export function buildSteps(program, cluster) {
   const push = (title, text, opts = {}) => {
     steps.push({ title, text, state: clone(state), packets: opts.packets ?? [], line: opts.line ?? null, phase: opts.phase ?? '' });
     state.active = [];
+    state.doing = {};
   };
   const stageChain = (s) => s.nodes.map((id) => nodes[id].op).join(' → ');
-  const execName = (w) => `executor ${w + 1}`;
+  const allExec = (txt) => Object.fromEntries(Array.from({ length: W }, (_, w) => [`exec${w}`, txt]));
+  const allWorkers = (txt) => Object.fromEntries(Array.from({ length: W }, (_, w) => [`worker${w}`, txt]));
 
   // 1. Application start and executor allocation.
   state.active = ['driver', 'sc'];
+  state.doing = { code: 'starting your main() program', sc: 'creating the SparkContext', cm: 'waiting for an application', ...allWorkers('idle machine, nothing running') };
   push('Your application starts on the driver',
     `The <b>driver</b> is the process that runs your program. Its first job is to create the <b>SparkSession / SparkContext</b>, the entry point to the cluster. The <b>cluster manager</b> (YARN, Kubernetes or Spark Standalone) and the <b>${plural(W, 'worker')}</b> are waiting. No data has been touched yet.`,
     { phase: 'Setup' });
 
   state.active = ['sc', 'cm'];
+  state.doing = { sc: `asking for ${W} executors × ${C} cores`, cm: 'finding machines with free cores' };
   push('The driver asks the cluster manager for executors',
     `The SparkContext registers the application with the cluster manager and asks for <b>${plural(W, 'executor')}</b> with <b>${plural(C, 'core')}</b> each. The cluster manager only hands out resources; it never runs your code or sees your data.`,
     { phase: 'Setup', packets: [{ from: 'sc', to: 'cm', label: `need ${W}×${C} cores`, color: 'var(--driver)' }] });
 
   state.active = ['cm', ...Array.from({ length: W }, (_, w) => `worker${w}`)];
   state.executors = Array(W).fill('launching');
+  state.doing = { cm: `starting ${W} executors on ${W} workers`, sc: 'waiting for executors', ...allWorkers('launching an executor JVM') };
   push('Workers launch executor processes',
     `The cluster manager tells each worker machine to start an <b>executor</b>: a separate JVM process that will run tasks and keep data in memory. Each core is a <b>task slot</b>, so this cluster can run <b>${slotsTotal} tasks at the same time</b>.`,
     { phase: 'Setup', packets: Array.from({ length: W }, (_, w) => ({ from: 'cm', to: `worker${w}`, label: 'launch executor', color: 'var(--cm)', delay: w * 0.12 })) });
 
   state.active = ['sc', ...Array.from({ length: W }, (_, w) => `exec${w}`)];
   state.executors = Array(W).fill('ready');
+  state.doing = { sc: `${W} executors connected`, cm: `allocated ${W * C} cores to this app`, ...allExec('registering with the driver') };
   push('Executors register with the driver',
     `Every executor connects back to the driver directly. From now on the driver talks to executors itself, without the cluster manager in between. (With dynamic allocation, Spark would request executors later, when tasks are waiting.)`,
     { phase: 'Setup', packets: Array.from({ length: W }, (_, w) => ({ from: `exec${w}`, to: 'sc', label: 'registered', color: 'var(--exec)', delay: w * 0.12 })) });
@@ -127,6 +136,7 @@ export function buildSteps(program, cluster) {
     if (ev.type === 'lazy') {
       state.lineage.push(...ev.ids);
       state.active = ['code'];
+      state.doing = { code: `recording ${ev.ids.map((id) => nodes[id].op).join(', ')} (no work yet)`, sc: `lineage now has ${state.lineage.length} dataset${state.lineage.length > 1 ? 's' : ''}`, ...allExec('idle: transformations are lazy') };
       const parts = ev.ids.map((id) => {
         const n = nodes[id];
         if (n.kind === 'source') return `${code(n.label)} defines where data comes from, split into <b>${plural(n.partitions, 'partition')}</b>. Spark does not read anything yet.`;
@@ -167,6 +177,10 @@ export function buildSteps(program, cluster) {
 
     state.active = ['code', 'sc'];
     state.dag = null;
+    state.busy = true;
+    state.resultsIn = 0;
+    state.driverNote = '';
+    state.doing = { code: `called ${action.op}(), waiting for the result`, sc: `submitting job ${job.id}` };
     push(`Line ${action.line}: action ${action.op}() fires job ${job.id}`,
       `${code(action.label)} is an <b>action</b>: ${esc(action.desc.charAt(0).toLowerCase() + action.desc.slice(1))}. Actions need a real answer, so the SparkContext now submits <b>job ${job.id}</b> to the DAG scheduler.`,
       { line: action.line, phase: `Job ${job.id}`, packets: [{ from: 'code', to: 'sc', label: `runJob(${action.op})`, color: 'var(--driver)' }] });
@@ -174,6 +188,7 @@ export function buildSteps(program, cluster) {
     state.dag = { job: job.id, stages: job.stageIds, skipped };
     job.stageIds.forEach((id) => { state.stageStatus[id] = skipped.includes(id) ? 'skipped' : 'waiting'; state.taskStatus[id] = Array(taskCount(stages[id])).fill('pending'); });
     state.active = ['dag'];
+    state.doing = { dag: `cut job ${job.id} into ${job.stageIds.length} stage${job.stageIds.length > 1 ? 's' : ''}${skipped.length ? `, ${skipped.length} skipped` : ''}` };
     const stageList = job.stageIds.map((id) => {
       const s = stages[id];
       return `<li><b>Stage ${id}</b>${skipped.includes(id) ? ' <span class="tag skip">skipped</span>' : ''}: ${code(stageChain(s))} → ${plural(taskCount(s), 'task')}</li>`;
@@ -193,6 +208,7 @@ export function buildSteps(program, cluster) {
 
       state.stageStatus[sid] = 'running';
       state.active = ['dag', 'ts'];
+      state.doing = { dag: `submitting Stage ${sid}`, ts: `queued ${plural(n, 'task')} for Stage ${sid}` };
       push(`Stage ${sid} is submitted as ${plural(n, 'task')}`,
         `The DAG scheduler hands the <b>task scheduler</b> a <b>TaskSet</b>: one task per partition, ${plural(n, 'task')} in total. Every task runs the same code (${code(stageChain(s))}) on a different partition.${s.parents.length ? ` Its parent stage${s.parents.length > 1 ? 's' : ''} (${s.parents.map((p) => 'Stage ' + p).join(', ')}) ${s.parents.length > 1 ? 'have' : 'has'} finished, so the shuffle data it needs is ready.` : ''}${action.kind === 'limited' && s.type === 'result' ? ` ${code(action.op + '()')} needs only a few rows, so Spark first scans just one partition and runs more only if it needs them.` : ''}`,
         { phase: `Job ${job.id}`, packets: [{ from: 'dag', to: 'ts', label: `TaskSet ${sid} (${n})`, color: 'var(--driver)' }] });
@@ -203,9 +219,16 @@ export function buildSteps(program, cluster) {
         // Spread tasks round-robin over executors so each gets a fair share.
         const placement = tasks.map((p, k) => ({ p, w: k % W, c: Math.floor(k / W) }));
         state.slots = Array.from({ length: W }, () => Array(C).fill(null));
-        placement.forEach(({ p, w, c }) => { state.slots[w][c] = { stage: sid, part: p, status: 'running' }; state.taskStatus[sid][p] = 'running'; });
+        const ops = s.nodes.map((id) => nodes[id].op);
+        placement.forEach(({ p, w, c }) => { state.slots[w][c] = { stage: sid, part: p, status: 'running', ops }; state.taskStatus[sid][p] = 'running'; });
         state.active = ['ts', ...[...new Set(placement.map((x) => `exec${x.w}`))]];
 
+        const waiting = n - (wv * slotsTotal + tasks.length);
+        state.doing = { ts: `launched ${plural(tasks.length, 'task')}${waiting ? `, ${waiting} waiting` : ''}` };
+        for (let w = 0; w < W; w++) {
+          const mine = placement.filter((x) => x.w === w).map((x) => `${sid}.${x.p}`);
+          if (mine.length) state.doing[`exec${w}`] = `${readsShuffle && !fromCache.length ? 'shuffle read, then ' : fromCache.length ? 'reading cache, then ' : ''}running ${mine.length > 1 ? 'tasks' : 'task'} ${mine.join(', ')}`;
+        }
         const packets = placement.map(({ p, w }, k) => ({ from: 'ts', to: `exec${w}`, label: `task ${sid}.${p}`, color: 'var(--task)', delay: k * 0.08 }));
         let how = '';
         if (fromCache.length) {
@@ -214,7 +237,7 @@ export function buildSteps(program, cluster) {
           const src = s.nodes.map((id) => nodes[id]).find((x) => x.kind === 'source');
           if (src.op === 'parallelize' || src.op === 'createDataFrame') how = `Each task carries its slice of the local collection from the driver.`;
           else if (src.op === 'range') how = `Each task generates its own range of numbers.`;
-          else { how = `Each task reads one block of input from storage. The scheduler prefers executors on the same machine as the data (<b>data locality</b>) to avoid network transfer.`; placement.forEach(({ w }, k) => packets.push({ from: 'storage', to: `exec${w}`, label: 'read block', color: 'var(--storage)', delay: 0.5 + k * 0.08 })); }
+          else { state.doing.storage = 'serving input blocks'; how = `Each task reads one block of input from storage. The scheduler prefers executors on the same machine as the data (<b>data locality</b>) to avoid network transfer.`; placement.forEach(({ w }, k) => packets.push({ from: 'storage', to: `exec${w}`, label: 'read block', color: 'var(--storage)', delay: 0.5 + k * 0.08 })); }
         } else if (readsShuffle) {
           how = `<b>Shuffle read:</b> each task first fetches its share of the data from the shuffle files on <i>every</i> executor, so rows with the same key end up in the same task. This network transfer is why shuffles are expensive.`;
           for (let a = 0; a < W; a++) for (let b = 0; b < W; b++) if (a !== b && state.executors[b] === 'ready' && placement.some((x) => x.w === b)) packets.push({ from: `exec${a}`, to: `exec${b}`, label: '', color: 'var(--shuffle)', delay: 0.6 + (a + b) * 0.05, dot: true });
@@ -231,6 +254,12 @@ export function buildSteps(program, cluster) {
           placement.forEach(({ p, w }) => { state.cache[w].push(`${nodes[id].op} P${p}`); });
         });
         let text;
+        const execDoing = (txt) => placement.forEach(({ w }) => { state.doing[`exec${w}`] = txt; });
+        state.doing = { ts: `${state.taskStatus[sid].filter((t) => t === 'done').length} of ${n} tasks done` };
+        if (s.type === 'shuffle') execDoing('writing shuffle files to local disk');
+        else if (action.kind === 'write') { execDoing('writing output files'); state.doing.storage = 'receiving part files'; }
+        else if (action.op.startsWith('foreach')) execDoing('ran your function on its rows');
+        else { execDoing('sending results to the driver'); state.doing.results = 'receiving partition results'; state.resultsIn += placement.length; }
         if (s.type === 'shuffle') {
           placement.forEach(({ p, w }) => state.shuffle[w].push(`S${sid}.P${p}`));
           placement.forEach(({ w }, k) => finish.push({ from: `exec${w}`, to: 'ts', label: 'done', color: 'var(--exec)', delay: k * 0.06 }));
@@ -264,6 +293,8 @@ export function buildSteps(program, cluster) {
     }
 
     state.jobsDone++;
+    state.busy = false;
+    state.doing = { results: 'combined the partial results', code: `got the ${action.op}() result, continues`, dag: `job ${job.id} done` };
     state.active = ['results', 'code'];
     const resultText = {
       collect: `The driver now holds every row in its own memory. That is fine for small results, but ${code('collect()')} on a huge dataset can crash the driver.`,
@@ -282,6 +313,7 @@ export function buildSteps(program, cluster) {
   state.slots = Array.from({ length: W }, () => Array(C).fill(null));
   state.shuffle = Array.from({ length: W }, () => []);
   state.cache = Array.from({ length: W }, () => []);
+  state.doing = { sc: 'stopping, releasing executors', cm: 'reclaiming the cores', code: 'program finished', ...allWorkers('executor shut down, cores free') };
   push('spark.stop(): the application ends',
     `When the program calls ${code('spark.stop()')} (or exits), the driver shuts down its executors and tells the cluster manager to free the cores for other applications. Cached data and shuffle files disappear with the executors.`,
     { phase: 'End', packets: [{ from: 'sc', to: 'cm', label: 'release', color: 'var(--driver)' }] });
