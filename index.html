@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spark Under the Hood: see how a Spark cluster runs your code</title>
+  <meta name="description" content="Type a Spark program and watch, step by step, how the driver, cluster manager, executors, stages, tasks and shuffles work together.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+  <header class="top">
+    <div class="brand">
+      <img src="favicon.svg" alt="" width="34" height="34">
+      <div>
+        <h1>Spark Under the Hood</h1>
+        <p>Write a Spark program, fire an action, and watch what the cluster does, step by step.</p>
+      </div>
+    </div>
+    <a class="jump" href="#concepts">Spark concepts in 2 minutes ↓</a>
+  </header>
+
+  <main class="layout">
+    <aside class="left">
+      <section class="card">
+        <h2><span class="num">1</span> Write a Spark program</h2>
+        <label class="row">
+          <span>Example</span>
+          <select id="preset"></select>
+        </label>
+        <div class="editor">
+          <div class="backdrop" id="backdrop" aria-hidden="true"></div>
+          <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Spark program"></textarea>
+        </div>
+        <p class="hint">PySpark style. Use <code>sc</code> for RDDs or <code>spark</code> for DataFrames. The code is only read, never run. <a href="#supported">Supported operations</a></p>
+        <div class="error" id="error" hidden></div>
+      </section>
+
+      <section class="card">
+        <h2><span class="num">2</span> Size your cluster</h2>
+        <div class="settings">
+          <label>Worker machines <output id="workersOut">3</output><input id="workers" type="range" min="1" max="4" value="3"></label>
+          <label>Cores per executor <output id="coresOut">2</output><input id="cores" type="range" min="1" max="4" value="2"></label>
+          <label>Default partitions <output id="partsOut">4</output><input id="parts" type="range" min="1" max="12" value="4"></label>
+          <label>Shuffle partitions <small>(real default 200)</small> <output id="shuffleOut">4</output><input id="shuffle" type="range" min="1" max="12" value="4"></label>
+        </div>
+      </section>
+
+      <button class="run" id="run"><span class="num">3</span> Run it on the cluster ▶</button>
+
+      <section class="card steps-card">
+        <h2>Timeline</h2>
+        <ol id="steps" class="steps"></ol>
+      </section>
+    </aside>
+
+    <section class="right">
+      <section class="card diagram stage-card">
+        <div class="card-head">
+          <h2>Cluster <span class="live-badge" id="live">LIVE</span></h2>
+          <div class="legend">
+            <span><i class="sw driver"></i>Driver</span>
+            <span><i class="sw cm"></i>Cluster manager</span>
+            <span><i class="sw exec"></i>Executor</span>
+            <span><i class="sw task"></i>Task</span>
+            <span><i class="sw cache"></i>Cache</span>
+            <span><i class="sw shuffle"></i>Shuffle file</span>
+            <span><i class="dot-sw"></i>Doing now</span>
+          </div>
+        </div>
+        <div class="cluster-wrap"><svg id="cluster" role="img" aria-label="Spark cluster diagram"></svg></div>
+        <div class="player">
+          <button id="prev" title="Previous step (←)">⏮</button>
+          <button id="play" class="primary" title="Play or pause (space)">▶ Play</button>
+          <button id="next" title="Next step (→)">⏭</button>
+          <div class="progress"><div id="progress"></div></div>
+          <span class="counter" id="counter"></span>
+          <label class="speed">Speed
+            <select id="speed"><option value="0.5">Slow</option><option value="1" selected>Normal</option><option value="2">Fast</option></select>
+          </label>
+          <button id="share" title="Copy a link to this program">Share</button>
+        </div>
+      </section>
+
+      <div class="bottom">
+      <section class="card commentary" aria-live="polite">
+        <div class="narr-head">
+          <h2 class="comm-title"><span class="mic">●</span> Live commentary</h2>
+          <span class="phase" id="phase">Ready</span>
+        </div>
+        <div class="now">
+          <h3 id="stepTitle">Press “Run it on the cluster” to start</h3>
+          <div id="stepText" class="step-text">Pick an example or write your own program on the left, then run it. Watch the picture above: every box shows what it is doing right now, and this commentary explains why.</div>
+        </div>
+        <ol id="feed" class="feed"></ol>
+      </section>
+
+      <section class="card diagram">
+        <div class="card-head">
+          <h2>Job: stages and tasks</h2>
+          <div class="legend">
+            <span><i class="ln wide"></i>Shuffle</span>
+            <span><i class="sq pending"></i>Waiting</span>
+            <span><i class="sq running"></i>Running</span>
+            <span><i class="sq done"></i>Done</span>
+          </div>
+        </div>
+        <div class="dag-wrap"><svg id="dag" role="img" aria-label="Lineage and stages"></svg></div>
+      </section>
+      </div>
+    </section>
+  </main>
+  </div>
+
+  <section class="concepts" id="concepts">
+    <h2>Spark concepts in 2 minutes</h2>
+    <div class="grid">
+      <article><h3>Driver</h3><p>The process that runs your program. It builds the plan, splits it into stages and tasks, sends tasks to executors and collects results. There is one driver per application.</p></article>
+      <article><h3>Cluster manager</h3><p>YARN, Kubernetes or Spark Standalone. It owns the machines and hands out CPU and memory. It starts executors for the driver but never runs your code.</p></article>
+      <article><h3>Worker and executor</h3><p>A worker is a machine in the cluster. An executor is a process on it that runs tasks and stores cached data and shuffle files. Each executor core runs one task at a time.</p></article>
+      <article><h3>Partition</h3><p>A slice of the data. Spark splits every dataset into partitions so that many cores can work on it at once. One partition is processed by one task.</p></article>
+      <article><h3>Transformation (lazy)</h3><p><code>map</code>, <code>filter</code>, <code>join</code>… describe a new dataset but compute nothing. Spark only records them in the lineage graph.</p></article>
+      <article><h3>Action</h3><p><code>collect</code>, <code>count</code>, <code>save</code>… need a real result, so they start a <b>job</b>. Each action is one job.</p></article>
+      <article><h3>Narrow vs wide</h3><p>Narrow: each output partition needs one input partition (<code>map</code>, <code>filter</code>). Wide: it needs data from many partitions (<code>reduceByKey</code>, <code>join</code>, <code>groupBy</code>), which requires a shuffle.</p></article>
+      <article><h3>Stage</h3><p>A chain of narrow transformations that run together. The DAG scheduler starts a new stage at every shuffle, and a stage waits until its parent stages finish.</p></article>
+      <article><h3>Task</h3><p>The smallest unit of work: one stage applied to one partition. A stage with 8 partitions has 8 tasks. With 4 cores, they run in 2 waves.</p></article>
+      <article><h3>Shuffle</h3><p>Moving rows between executors so that equal keys meet. Tasks write shuffle files to local disk, and the next stage reads them over the network. It is usually the slowest part of a job.</p></article>
+      <article><h3>Cache</h3><p><code>cache()</code> keeps a dataset's partitions in executor memory after it is first computed, so later jobs skip recomputing it.</p></article>
+      <article><h3>Lineage</h3><p>The recipe of transformations. If an executor dies, Spark recomputes only the lost partitions from their lineage instead of replicating data.</p></article>
+    </div>
+    <h2 id="supported">Supported operations</h2>
+    <div class="supported">
+      <p><b>Start from</b> <code>sc.textFile</code> <code>sc.parallelize</code> <code>spark.range</code> <code>spark.read.csv / json / parquet / load / table</code></p>
+      <p><b>Narrow</b> <code>map</code> <code>flatMap</code> <code>filter</code> <code>mapValues</code> <code>mapPartitions</code> <code>union</code> <code>coalesce</code> <code>select</code> <code>withColumn</code> <code>where</code> <code>drop</code> <code>sample</code> …</p>
+      <p><b>Wide</b> <code>reduceByKey</code> <code>groupByKey</code> <code>aggregateByKey</code> <code>sortBy</code> <code>sortByKey</code> <code>distinct</code> <code>join</code> <code>repartition</code> <code>groupBy(...).agg(...)</code> <code>orderBy</code> <code>dropDuplicates</code> …</p>
+      <p><b>Actions</b> <code>collect</code> <code>count</code> <code>take</code> <code>first</code> <code>show</code> <code>reduce</code> <code>foreach</code> <code>saveAsTextFile</code> <code>write.parquet / csv / save</code> …</p>
+      <p><b>Also</b> <code>cache()</code> and <code>persist()</code>. A number as the last argument of a wide transformation sets its partition count, such as <code>reduceByKey(add, 6)</code>.</p>
+    </div>
+  </section>
+
+  <footer class="foot">A teaching simulator: timings are illustrative, and real Spark adds optimizations (Catalyst, adaptive query execution, speculative tasks) on top of this model.</footer>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
