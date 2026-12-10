@@ -196,3 +196,52 @@ svg { display: block; width: 100%; height: auto; font-family: system-ui, -apple-
 @keyframes flip { 0%, 40% { transform: rotate(0); } 50%, 90% { transform: rotate(180deg); } 100% { transform: rotate(360deg); } }
 .dnode.new { animation: pop .5s cubic-bezier(.2, 1.6, .4, 1) both; transform-box: fill-box; transform-origin: center; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
+
+/* One-screen app: everything above the glossary fits the viewport. */
+.app { height: 100vh; min-height: 620px; display: flex; flex-direction: column; }
+.app .top { padding: 8px 16px; }
+.app .brand img { width: 26px; height: 26px; }
+.app .brand h1 { font-size: 17px; }
+.app .brand p { font-size: 13px; }
+.app .brand > div { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.app .layout { flex: 1; min-height: 0; grid-template-columns: 280px minmax(0, 1fr); gap: 12px; padding: 12px 16px; align-items: stretch; }
+.app .left { min-height: 0; gap: 10px; }
+.app .card { padding: 10px 12px; }
+.app .card h2 { font-size: 14px; margin-bottom: 6px; }
+.app .editor { height: auto; flex: 1; min-height: 130px; max-height: 220px; }
+.app .left > .card:first-child { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
+.app .hint { font-size: 12px; margin-top: 6px; }
+.app .settings { gap: 4px 12px; }
+.app .settings label { font-size: 12px; }
+.app .run { padding: 9px; font-size: 15px; }
+.app .steps-card { flex: 1; min-height: 80px; max-height: none; }
+.app .right { min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) minmax(170px, 30%); gap: 12px; }
+.app .stage-card { display: flex; flex-direction: column; min-height: 0; }
+.app .cluster-wrap { flex: 1; min-height: 0; overflow: hidden; }
+.app #cluster { width: 100%; height: 100%; min-width: 0; }
+.app .player { margin-top: 6px; padding-top: 6px; }
+.app .player button { padding: 4px 10px; }
+.app .bottom { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; min-height: 0; }
+.app .commentary { overflow: auto; min-height: 0; }
+.app .now h3 { font-size: 17px; margin: 4px 0; }
+.app .step-text { font-size: 14px; min-height: 0; }
+.app .feed { margin-top: 8px; padding-top: 6px; font-size: 12px; }
+.app .bottom > .diagram { display: flex; flex-direction: column; min-height: 0; }
+.app .dag-wrap { flex: 1; min-height: 0; overflow: auto; }
+.app #dag { width: 100%; height: 100%; }
+.app .legend { font-size: 11px; gap: 2px 10px; }
+
+@media (max-width: 900px) {
+  .app { height: auto; min-height: 0; }
+  .app .layout { display: flex; flex-direction: column; }
+  .app .right { display: flex; flex-direction: column; }
+  .app .bottom { display: flex; flex-direction: column; }
+  .app .editor { flex: none; height: 200px; }
+  .app .cluster-wrap { overflow-x: auto; }
+  .app #cluster { min-width: 720px; height: auto; }
+  .app #dag { height: auto; }
+  .app .steps-card { max-height: 240px; }
+}
+.app .steps { flex: 1; min-height: 0; }
+.app .left { overflow: hidden; }
+@media (max-width: 900px) { .app .left { overflow: visible; } }

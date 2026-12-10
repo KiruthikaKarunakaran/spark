@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <div class="app">
   <header class="top">
     <div class="brand">
       <img src="favicon.svg" alt="" width="34" height="34">
@@ -32,7 +33,7 @@
           <div class="backdrop" id="backdrop" aria-hidden="true"></div>
           <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Spark program"></textarea>
         </div>
-        <p class="hint">PySpark style. Use <code>sc</code> for RDDs or <code>spark</code> for DataFrames. Your code is never executed: the simulator reads which transformations and actions you call. <a href="#supported">Supported operations</a></p>
+        <p class="hint">PySpark style. Use <code>sc</code> for RDDs or <code>spark</code> for DataFrames. The code is only read, never run. <a href="#supported">Supported operations</a></p>
         <div class="error" id="error" hidden></div>
       </section>
 
@@ -57,15 +58,15 @@
     <section class="right">
       <section class="card diagram stage-card">
         <div class="card-head">
-          <h2>The cluster, live <span class="live-badge" id="live">LIVE</span></h2>
+          <h2>Cluster <span class="live-badge" id="live">LIVE</span></h2>
           <div class="legend">
             <span><i class="sw driver"></i>Driver</span>
             <span><i class="sw cm"></i>Cluster manager</span>
             <span><i class="sw exec"></i>Executor</span>
             <span><i class="sw task"></i>Task</span>
-            <span><i class="sw cache"></i>Cached partition</span>
+            <span><i class="sw cache"></i>Cache</span>
             <span><i class="sw shuffle"></i>Shuffle file</span>
-            <span><i class="dot-sw"></i>What it is doing now</span>
+            <span><i class="dot-sw"></i>Doing now</span>
           </div>
         </div>
         <div class="cluster-wrap"><svg id="cluster" role="img" aria-label="Spark cluster diagram"></svg></div>
@@ -82,6 +83,7 @@
         </div>
       </section>
 
+      <div class="bottom">
       <section class="card commentary" aria-live="polite">
         <div class="narr-head">
           <h2 class="comm-title"><span class="mic">●</span> Live commentary</h2>
@@ -96,19 +98,20 @@
 
       <section class="card diagram">
         <div class="card-head">
-          <h2>Your job as Spark sees it</h2>
+          <h2>Job: stages and tasks</h2>
           <div class="legend">
-            <span><i class="ln"></i>Narrow dependency</span>
-            <span><i class="ln wide"></i>Shuffle (wide)</span>
-            <span><i class="sq pending"></i>Task waiting</span>
+            <span><i class="ln wide"></i>Shuffle</span>
+            <span><i class="sq pending"></i>Waiting</span>
             <span><i class="sq running"></i>Running</span>
             <span><i class="sq done"></i>Done</span>
           </div>
         </div>
         <div class="dag-wrap"><svg id="dag" role="img" aria-label="Lineage and stages"></svg></div>
       </section>
+      </div>
     </section>
   </main>
+  </div>
 
   <section class="concepts" id="concepts">
     <h2>Spark concepts in 2 minutes</h2>

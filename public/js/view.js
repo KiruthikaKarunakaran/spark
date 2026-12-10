@@ -112,7 +112,8 @@ export function renderCluster(svg, layout, state, opts = {}) {
       }
     }
     if (id === 'code' && state.busy) {
-      const hg = el('g', { class: 'hourglass', transform: `translate(${b.x + b.w - 22}, ${b.y + 18})` }, g);
+      // The flip animation sets transform, so position with an outer group.
+      const hg = el('g', { class: 'hourglass' }, el('g', { transform: `translate(${b.x + b.w - 22}, ${b.y + 18})` }, g));
       el('path', { d: 'M-6,-8 H6 L0,0 L6,8 H-6 L0,0 Z', style: 'fill: #fde68a; stroke: #b45309; stroke-width: 1.5' }, hg);
     }
   }
@@ -355,7 +356,10 @@ export function renderDag(svg, nodes, layout, stages, state, newIds) {
   svg.replaceChildren();
   const { pos } = layout;
   svg.setAttribute('viewBox', `0 0 ${layout.width} ${layout.height}`);
-  svg.style.width = `${layout.width}px`;
+  // Fit the panel, but never draw larger than natural size.
+  svg.setAttribute('preserveAspectRatio', 'xMinYMin meet');
+  svg.style.maxWidth = `${layout.width}px`;
+  svg.style.maxHeight = `${layout.height}px`;
   const defs = el('defs', {}, svg);
   for (const [id, color] of [['arr', '#64748b'], ['arrw', '#ea580c']]) {
     const m = el('marker', { id, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' }, defs);
@@ -363,9 +367,9 @@ export function renderDag(svg, nodes, layout, stages, state, newIds) {
   }
   const shown = new Set(state.lineage);
   if (!shown.size) {
-    svg.setAttribute('viewBox', '0 0 1000 70');
-    svg.style.width = '100%';
-    text(svg, 30, 40, 'Nothing yet. Transformations will appear here as the driver records them.', 'empty-note');
+    svg.setAttribute('viewBox', '0 0 520 60');
+    svg.style.maxWidth = svg.style.maxHeight = 'none';
+    text(svg, 10, 30, 'Transformations appear here as the driver records them.', 'empty-note');
     return;
   }
 
